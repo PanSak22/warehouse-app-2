@@ -129,14 +129,8 @@ def process_warehouse_data(stock, lines):
             .groupby(['STRICT_ID', 'PROD_KEY'], group_keys=False)
             .apply(pick_top5)
         )
-        # Ασφαλιστική δικλείδα: αν το groupby/apply επιστρέψει άδειο ή
-        # χωρίς τις αναμενόμενες στήλες (π.χ. όταν όλες οι ομάδες αδειάζουν
-        # μετά το φιλτράρισμα), ξαναφτιάχνουμε κενό DataFrame με τις
-        # σωστές στήλες ώστε να μη σκάει KeyError παρακάτω στον κώδικα.
-        if direct_final.empty or 'STRICT_ID' not in direct_final.columns:
-            direct_final = pd.DataFrame(columns=direct_stock.columns)
     else:
-        direct_final = pd.DataFrame(columns=candidates.columns.tolist() + ['FREE_NUM', 'FULL_COVER', 'Rank_Val', 'Rank'])
+        direct_final = direct_stock
 
     return lines, direct_final, meta_map, list_id_col
 
