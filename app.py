@@ -12,7 +12,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 
 # --- Configuration ---
 st.set_page_config(page_title="Warehouse Priority Monitor", layout="wide")
-st.title("🏗️ Warehouse Intelligence & Strategy Planning v22.0")
+st.title("🏗️ Warehouse Intelligence & Strategy Planning v22.1")
 
 def load_data(file):
     try:
@@ -81,14 +81,20 @@ def process_warehouse_data(stock, lines):
         'stock_avail': free_qty_col,
     }
 
-    lines_prod_series = lines['Περιγραφή'].astype(str) if 'Περιγραφή' in lines.columns else lines['Είδος'].astype(str)
-    active_pairs = set(zip(lines['STRICT_ID'], lines_prod_series.str.split(' ').str[0]))
+    # ΣΗΜΑΝΤΙΚΟ: στο Stock η στήλη ΠΡΟΙΟΝ ξεκινά με τον ΑΡΙΘΜΗΤΙΚΟ κωδικό είδους
+    # (π.χ. "430544 - S371 AB X-0000 ...") που αντιστοιχεί στη στήλη 'Είδος' των
+    # λιστών συλλογής -- ΟΧΙ στο πρώτο token της 'Περιγραφή' (π.χ. "S371").
+    # Η παλιά σύγκριση δεν ταίριαζε ποτέ, οπότε δεν εξαιρούνταν τίποτα.
+    lines_key_col = 'Είδος' if 'Είδος' in lines.columns else 'Περιγραφή'
+    lines['PROD_KEY'] = lines[lines_key_col].astype(str).str.split(' ').str[0].str.strip()
+    active_pairs = set(zip(lines['STRICT_ID'], lines['PROD_KEY']))
 
     candidates = stock.copy()
-    candidates['PROD_KEY'] = candidates['ΠΡΟΙΟΝ'].astype(str).str.split(' ').str[0]
+    candidates['PROD_KEY'] = candidates['ΠΡΟΙΟΝ'].astype(str).str.split(' ').str[0].str.strip()
 
     # Μόνο όσες γραμμές ΔΕΝ είναι ήδη σε λίστα συλλογής
-    not_in_list = candidates.apply(lambda r: (r['STRICT_ID'], r['PROD_KEY']) not in active_pairs, axis=1)
+    pair_series = pd.Series(list(zip(candidates['STRICT_ID'], candidates['PROD_KEY'])), index=candidates.index)
+    not_in_list = ~pair_series.isin(active_pairs)
 
     # Αυστηρός έλεγχος ισότητας μήκους παραγγελίας / αποθέματος
     order_len_num = pd.to_numeric(candidates[order_len_col], errors='coerce')
@@ -118,17 +124,24 @@ def process_warehouse_data(stock, lines):
     else:
         direct_stock['Rank'] = 99
 
-    def pick_top5(group):
-        if group['FULL_COVER'].any():
-            group = group[group['FULL_COVER']]
-        return group.sort_values('Rank').head(5)
-
+    # ΣΗΜΕΙΩΣΗ: ΔΕΝ χρησιμοποιούμε groupby().apply() γιατί στην pandas 3.x
+    # αφαιρεί τις στήλες ομαδοποίησης (STRICT_ID, PROD_KEY) από το αποτέλεσμα,
+    # κάτι που προκαλούσε KeyError / κενά αποτελέσματα.
     if not direct_stock.empty:
-        direct_final = (
-            direct_stock
-            .groupby(['STRICT_ID', 'PROD_KEY'], group_keys=False)
-            .apply(pick_top5)
+        grp = ['STRICT_ID', 'PROD_KEY']
+
+        # Αν η ομάδα έχει έστω μία εγγραφή πλήρους κάλυψης, κρατάμε μόνο αυτές.
+        direct_stock['ANY_FULL'] = direct_stock.groupby(grp)['FULL_COVER'].transform('any')
+        direct_stock = direct_stock[(~direct_stock['ANY_FULL']) | (direct_stock['FULL_COVER'])]
+
+        # Ταξινόμηση: πρώτα κτίριο κατά προτεραιότητα, μετά μεγαλύτερη ελεύθερη ποσότητα
+        direct_stock = direct_stock.sort_values(
+            grp + ['Rank', 'FREE_NUM'],
+            ascending=[True, True, True, False]
         )
+
+        # Top 5 εναλλακτικές ΑΝΑ ΕΙΔΟΣ (ανά παραγγελία)
+        direct_final = direct_stock[direct_stock.groupby(grp).cumcount() < 5]
     else:
         direct_final = direct_stock
 
@@ -247,7 +260,7 @@ if f_stock and f_lines and f_pdf:
     stock, lines = load_data(f_stock), load_data(f_lines)
     active_picks, direct_final, meta_map, list_col_name = process_warehouse_data(stock, lines)
 
-    if st.button("Generate Final Strategy Plan v22.0", type="primary", use_container_width=True):
+    if st.button("Generate Final Strategy Plan v22.1", type="primary", use_container_width=True):
         doc = fitz.open(stream=f_pdf.read(), filetype="pdf")
         f_pdf.seek(0)
         reader = PdfReader(f_pdf)
@@ -304,5 +317,5 @@ if f_stock and f_lines and f_pdf:
         final_out = io.BytesIO()
         writer.write(final_out)
 
-        st.success("✅ v22.0: Διορθωμένη λογική Direct Picking (μήκος, ελεύθερη ποσότητα, προτεραιότητα κτιρίων, κάλυψη ζήτησης).")
-        st.download_button("📥 Download Final Plan", final_out.getvalue(), "Warehouse_Plan_v22.0.pdf")
+        st.success("✅ v22.1: Διορθωμένη λογική Direct Picking (μήκος, ελεύθερη ποσότητα, προτεραιότητα κτιρίων, κάλυψη ζήτησης).")
+        st.download_button("📥 Download Final Plan", final_out.getvalue(), "Warehouse_Plan_v22.1.pdf")
