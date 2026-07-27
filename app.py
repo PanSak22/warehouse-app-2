@@ -11,8 +11,113 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
 
 # --- Configuration ---
-st.set_page_config(page_title="Warehouse Priority Monitor", layout="wide")
-st.title("🏗️ Warehouse Intelligence & Strategy Planning v22.1")
+st.set_page_config(
+    page_title="Σχεδιασμός Συλλογής Αποθήκης",
+    page_icon="▮",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# Οπτική ταυτότητα: βιομηχανική σήμανση αποθήκης — ψυχρά γκρι αλουμινίου,
+# κίτρινο ασφαλείας για ενέργεια, κόκκινο σήματος για αναπλήρωση.
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap');
+
+:root {
+  --ink:#14181D; --steel:#2A313A; --alu:#C8CDD3;
+  --paper:#F2F4F6; --hivis:#F2A900; --signal:#C1272D; --go:#1E7F4F;
+}
+
+.stApp { background: var(--paper); }
+
+html, body, [class*="css"] { font-family:'Inter',system-ui,sans-serif; color:var(--ink); }
+
+h1,h2,h3,h4 { font-family:'Barlow Condensed',sans-serif !important;
+  letter-spacing:.02em; text-transform:uppercase; color:var(--ink); }
+
+/* Πινακίδα κεφαλίδας */
+.rack-header {
+  background:var(--ink); color:#fff; padding:22px 26px; margin-bottom:22px;
+  border-left:10px solid var(--hivis);
+}
+.rack-header .title {
+  font-family:'Barlow Condensed',sans-serif; font-size:2.5rem; font-weight:700;
+  line-height:1; text-transform:uppercase; letter-spacing:.03em; margin:0;
+}
+.rack-header .sub {
+  font-family:'IBM Plex Mono',monospace; font-size:.74rem; color:var(--alu);
+  letter-spacing:.16em; text-transform:uppercase; margin-top:8px;
+}
+
+/* Σειρά προτεραιότητας κτιρίων — πραγματική ακολουθία, όχι διακόσμηση */
+.bld-rail { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:14px; }
+.bld { font-family:'IBM Plex Mono',monospace; font-size:.78rem; font-weight:500;
+  background:var(--hivis); color:var(--ink); padding:3px 11px; }
+.bld-arrow { color:var(--alu); font-size:.72rem; }
+
+/* Βήματα φόρτωσης */
+.step { display:flex; align-items:center; gap:10px; padding:9px 0;
+  border-bottom:1px solid rgba(200,205,211,.35); }
+.step-num { font-family:'IBM Plex Mono',monospace; font-size:.72rem; font-weight:500;
+  width:24px; height:24px; display:flex; align-items:center; justify-content:center;
+  border:1px solid var(--alu); color:var(--alu); flex:none; }
+.step-num.done { background:var(--go); border-color:var(--go); color:#fff; }
+.step-label { font-size:.85rem; color:var(--ink); }
+.step-label.pending { color:#8A9099; }
+
+section[data-testid="stSidebar"] { background:#fff; border-right:1px solid var(--alu); }
+section[data-testid="stSidebar"] h2 { font-size:1.15rem; }
+
+.stButton>button {
+  font-family:'Barlow Condensed',sans-serif; text-transform:uppercase;
+  letter-spacing:.06em; font-size:1.05rem; font-weight:600;
+  background:var(--hivis); color:var(--ink); border:none; border-radius:0;
+  padding:.7rem 1rem; transition:transform .12s ease, background .12s ease;
+}
+.stButton>button:hover { background:#FFBE1A; color:var(--ink); transform:translateY(-1px); }
+.stButton>button:disabled { background:var(--alu); color:#6C737C; }
+.stButton>button:focus-visible { outline:3px solid var(--ink); outline-offset:2px; }
+
+.stDownloadButton>button {
+  font-family:'Barlow Condensed',sans-serif; text-transform:uppercase;
+  letter-spacing:.06em; font-weight:600; border-radius:0;
+  background:var(--ink); color:#fff; border:none; padding:.7rem 1.2rem;
+}
+.stDownloadButton>button:hover { background:var(--steel); color:#fff; }
+
+[data-testid="stMetric"] {
+  background:#fff; border:1px solid var(--alu); border-top:3px solid var(--steel);
+  padding:14px 16px;
+}
+[data-testid="stMetricValue"] { font-family:'IBM Plex Mono',monospace; font-size:1.65rem; }
+[data-testid="stMetricLabel"] { text-transform:uppercase; letter-spacing:.08em; font-size:.68rem; }
+
+[data-testid="stMetric"].alert { border-top-color:var(--signal); }
+
+div[data-testid="stFileUploader"] section { border:1px dashed var(--alu); border-radius:0; background:#FAFBFC; }
+
+@media (prefers-reduced-motion: reduce) {
+  .stButton>button { transition:none; }
+}
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown("""
+<div class="rack-header">
+  <p class="title">Σχεδιασμός Συλλογής Αποθήκης</p>
+  <div class="sub">Έκδοση 22.1 · Άμεση συλλογή &amp; αναπληρώσεις</div>
+  <div class="bld-rail">
+    <span style="font-family:'IBM Plex Mono',monospace;font-size:.7rem;color:#C8CDD3;
+                 letter-spacing:.14em;margin-right:6px;">ΠΡΟΤΕΡΑΙΟΤΗΤΑ ΚΤΙΡΙΩΝ</span>
+    <span class="bld">41</span><span class="bld-arrow">▸</span>
+    <span class="bld">39</span><span class="bld-arrow">▸</span>
+    <span class="bld">38</span><span class="bld-arrow">▸</span>
+    <span class="bld">4</span><span class="bld-arrow">▸</span>
+    <span class="bld">3</span>
+  </div>
+</div>
+""", unsafe_allow_html=True)
 
 def load_data(file):
     try:
@@ -254,18 +359,104 @@ def create_correlated_report(order_id, list_id, active_df, direct_df, meta_map, 
     return buffer
 
 # --- Main UI ---
-f_stock, f_lines, f_pdf = st.sidebar.file_uploader("1. Stock", type=['txt']), st.sidebar.file_uploader("2. Lines", type=['txt']), st.file_uploader("3. PDF", type="pdf")
+with st.sidebar:
+    st.header("Αρχεία εισόδου")
+    f_stock = st.file_uploader(
+        "1 · Απόθεμα παραγγελιών",
+        type=['txt'],
+        help="Γραμμές παραγγελιών με απόθεμα (TXT, διαχωρισμός με ;)",
+    )
+    f_lines = st.file_uploader(
+        "2 · Λίστες συλλογής",
+        type=['txt'],
+        help="Γραμμές λιστών συλλογής (TXT, διαχωρισμός με ;)",
+    )
+    f_pdf = st.file_uploader(
+        "3 · Ομαδική εντολή",
+        type="pdf",
+        help="Το PDF picking list. Κάθε σελίδα φέρει κωδικό μορφής 0000000000R0.",
+    )
 
-if f_stock and f_lines and f_pdf:
+    steps = [
+        ("Απόθεμα παραγγελιών", f_stock is not None),
+        ("Λίστες συλλογής", f_lines is not None),
+        ("Ομαδική εντολή (PDF)", f_pdf is not None),
+    ]
+    rows = "".join(
+        f'''<div class="step">
+             <span class="step-num {"done" if ok else ""}">{i}</span>
+             <span class="step-label {"" if ok else "pending"}">{name}</span>
+           </div>'''
+        for i, (name, ok) in enumerate(steps, start=1)
+    )
+    st.markdown(f"<div style='margin-top:18px'>{rows}</div>", unsafe_allow_html=True)
+
+ready = bool(f_stock and f_lines and f_pdf)
+
+if not ready:
+    missing = 3 - sum(x is not None for x in (f_stock, f_lines, f_pdf))
+    st.subheader("Ξεκινήστε ανεβάζοντας τα αρχεία")
+    st.write(
+        f"Απομένουν **{missing}** από 3 αρχεία. Χρησιμοποιήστε το πλαϊνό μενού. "
+        "Μόλις φορτωθούν και τα τρία, θα δείτε σύνοψη και θα μπορείτε να παράγετε το σχέδιο."
+    )
+    st.caption(
+        "Το σχέδιο σημειώνει τον κωδικό λίστας σε κάθε σελίδα, προσθέτει κεντρικό "
+        "πίνακα εκτέλεσης και μία σελίδα στρατηγικής ανά παραγγελία."
+    )
+else:
     stock, lines = load_data(f_stock), load_data(f_lines)
     active_picks, direct_final, meta_map, list_col_name = process_warehouse_data(stock, lines)
 
-    if st.button("Generate Final Strategy Plan v22.1", type="primary", use_container_width=True):
+    replenish_lines = int((active_picks['STATUS'] == "REPLENISH").sum())
+    direct_lines = len(direct_final)
+    orders_with_direct = direct_final['STRICT_ID'].nunique() if not direct_final.empty else 0
+
+    st.subheader("Σύνοψη")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Γραμμές λιστών", f"{len(active_picks):,}".replace(",", "."))
+    c2.metric("Προς αναπλήρωση", f"{replenish_lines:,}".replace(",", "."))
+    c3.metric("Γραμμές άμεσης συλλογής", f"{direct_lines:,}".replace(",", "."))
+    c4.metric("Παραγγελίες με άμεση συλλογή", f"{orders_with_direct:,}".replace(",", "."))
+
+    if replenish_lines:
+        st.warning(
+            f"{replenish_lines} γραμμές λιστών δεν έχουν SSCC και απαιτούν αναπλήρωση. "
+            "Επισημαίνονται με κόκκινο στο τελικό PDF."
+        )
+
+    tab_direct, tab_lists = st.tabs(["Άμεση συλλογή", "Λίστες συλλογής"])
+
+    with tab_direct:
+        if direct_final.empty:
+            st.write("Καμία γραμμή δεν πληροί τα κριτήρια άμεσης συλλογής.")
+            st.caption(
+                "Κριτήρια: το είδος δεν βρίσκεται ήδη σε λίστα, το μήκος αποθέματος "
+                "ταυτίζεται με το μήκος παραγγελίας και υπάρχει ελεύθερη ποσότητα."
+            )
+        else:
+            show = [c for c in ['STRICT_ID', 'ΠΡΟΙΟΝ', 'ΜΗΚΟΣ', 'ΑΡΧΙΚΑ ΤΜΧ',
+                                'ΕΛΕΥΘΕΡΗ ΠΟΣΟΤΗΤΑ', 'ΘΕΣΗ ΑΠΟΘΕΜΑΤΟΣ', 'SSCC', 'Building']
+                    if c in direct_final.columns]
+            st.dataframe(direct_final[show], use_container_width=True, height=340)
+
+    with tab_lists:
+        show = [c for c in ['STRICT_ID', list_col_name, 'Περιγραφή', 'Ποσότητα',
+                            'Θεση εναρξης', 'CLEAN_SSCC', 'STATUS']
+                if c and c in active_picks.columns]
+        st.dataframe(active_picks[show], use_container_width=True, height=340)
+
+    st.divider()
+
+    if st.button("Δημιουργία σχεδίου συλλογής", type="primary", use_container_width=True):
+        progress = st.progress(0.0, text="Ανάγνωση PDF…")
+
         doc = fitz.open(stream=f_pdf.read(), filetype="pdf")
         f_pdf.seek(0)
         reader = PdfReader(f_pdf)
         order_pages, unique_orders_summary = [], {}
 
+        total_pages = max(len(doc), 1)
         for i in range(len(doc)):
             page_text = doc[i].get_text()
             match = re.search(r"(\d{10}R\d{1,2})", page_text)
@@ -291,14 +482,18 @@ if f_stock and f_lines and f_pdf:
             else:
                 order_pages.append({'idx': i, 'id': None, 'strict': None, 'list_id': "N/A", 'priority': -1})
 
+            progress.progress(0.45 * (i + 1) / total_pages, text=f"Σάρωση σελίδων… {i + 1}/{total_pages}")
+
         order_pages.sort(key=lambda x: x['priority'], reverse=True)
         sorted_summary = sorted(unique_orders_summary.values(), key=lambda x: x['priority'], reverse=True)
 
+        progress.progress(0.5, text="Σύνταξη κεντρικού πίνακα…")
         writer = PdfWriter()
         writer.add_page(PdfReader(create_summary_page(sorted_summary)).pages[0])
 
         processed_strategies = set()
-        for page_info in order_pages:
+        total_out = max(len(order_pages), 1)
+        for n, page_info in enumerate(order_pages, start=1):
             idx = page_info['idx']
             orig_page = reader.pages[idx]
             if page_info['id']:
@@ -314,8 +509,20 @@ if f_stock and f_lines and f_pdf:
             else:
                 writer.add_page(orig_page)
 
+            progress.progress(0.5 + 0.5 * n / total_out, text=f"Σύνθεση σελίδων… {n}/{total_out}")
+
         final_out = io.BytesIO()
         writer.write(final_out)
+        progress.empty()
 
-        st.success("✅ v22.1: Διορθωμένη λογική Direct Picking (μήκος, ελεύθερη ποσότητα, προτεραιότητα κτιρίων, κάλυψη ζήτησης).")
-        st.download_button("📥 Download Final Plan", final_out.getvalue(), "Warehouse_Plan_v22.1.pdf")
+        st.success(
+            f"Το σχέδιο δημιουργήθηκε: {len(sorted_summary)} παραγγελίες, "
+            f"{len(writer.pages)} σελίδες."
+        )
+        st.download_button(
+            "Λήψη σχεδίου συλλογής (PDF)",
+            final_out.getvalue(),
+            "Σχέδιο_Συλλογής.pdf",
+            mime="application/pdf",
+            use_container_width=True,
+        )
