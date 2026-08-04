@@ -298,6 +298,50 @@ def extract_full_id(raw_text):
     return (m.group(1) + (m.group(2) or "")) if m else text
 
 
+MINIMAL_STYLES = b"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+<fills count="1"><fill><patternFill patternType="none"/></fill></fills>
+<borders count="1"><border/></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>
+</styleSheet>"""
+
+
+def _read_excel_tolerant(file):
+    """
+    Διαβάζει xlsx ακόμη κι όταν το αρχείο έχει ελαττωματικό stylesheet, όπως
+    συμβαίνει συχνά με εξαγωγές από συστήματα αναφορών. Δοκιμάζει με τη σειρά:
+    κανονική ανάγνωση, εναλλακτική μηχανή, και τέλος επιδιόρθωση του αρχείου
+    αντικαθιστώντας το προβληματικό styles.xml.
+    """
+    raw = file.read()
+    file.seek(0)
+
+    try:
+        return pd.read_excel(io.BytesIO(raw), dtype=str)
+    except Exception:
+        pass
+
+    try:
+        return pd.read_excel(io.BytesIO(raw), dtype=str, engine="calamine")
+    except Exception:
+        pass
+
+    # Επιδιόρθωση: ξαναγράφουμε το αρχείο με έγκυρο, ελάχιστο stylesheet
+    import zipfile
+    fixed = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as zin:
+        with zipfile.ZipFile(fixed, 'w', zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == 'xl/styles.xml':
+                    data = MINIMAL_STYLES
+                zout.writestr(item, data)
+    fixed.seek(0)
+    return pd.read_excel(fixed, dtype=str)
+
+
 def load_apf_export(file):
     """
     Διαβάζει την εξαγωγή της φόρμας "Εκτύπωση Ομαδικών" του APF.
@@ -306,7 +350,7 @@ def load_apf_export(file):
     """
     name = (getattr(file, "name", "") or "").lower()
     if name.endswith((".xlsx", ".xls")):
-        df = pd.read_excel(file, dtype=str)
+        df = _read_excel_tolerant(file)
     else:
         raw = file.read()
         file.seek(0)
