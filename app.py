@@ -580,27 +580,48 @@ def create_summary_page(summary_data):
     buffer.seek(0)
     return buffer
 
-def create_annotated_overlay(page_doc, list_id):
+def create_annotated_overlay(page_doc, list_id, needs_replenish=False):
     packet = io.BytesIO()
     can = canvas.Canvas(packet, pagesize=A4)
     page_w, page_h = A4
 
-    # Σελίδες που περνούν από THERMOBLOCK: ροζ απόχρωση σε όλη τη σελίδα
-    # ώστε να ξεχωρίζουν στη στοίβα των συνοδευτικών.
-    page_text = page_doc.get_text().upper()
-    if "THERMOBLOCK" in page_text:
+    is_thermo = "THERMOBLOCK" in page_doc.get_text().upper()
+
+    # Απόχρωση σελίδας: κίτρινη όταν εκκρεμεί αναπλήρωση (η παραγγελία δεν
+    # μπορεί να συλλεχθεί), ροζ όταν περνά από THERMOBLOCK. Αν ισχύουν και τα
+    # δύο, υπερισχύει το κίτρινο και το THERMOBLOCK κρατά τη δική του σήμανση.
+    if needs_replenish:
+        can.saveState()
+        can.setFillColorRGB(1.0, 0.85, 0.25)
+        can.setFillAlpha(0.22)
+        can.rect(0, 0, page_w, page_h, fill=1, stroke=0)
+        can.setFillAlpha(1)
+
+        # Ταινία και ένδειξη στη δεξιά ακμή, ώστε να μη συγκρούεται με το ροζ
+        can.setFillColorRGB(0.86, 0.62, 0.05)
+        can.rect(page_w - 12, 0, 12, page_h, fill=1, stroke=0)
+        can.setFont("Helvetica-Bold", 10)
+        can.saveState()
+        can.translate(page_w - 20, page_h * 0.42)
+        can.rotate(90)
+        can.drawString(0, 0, "ΑΝΑΠΛΗΡΩΣΗ")
+        can.restoreState()
+        can.restoreState()
+    elif is_thermo:
         can.saveState()
         can.setFillColorRGB(0.96, 0.60, 0.76)
         can.setFillAlpha(0.20)
         can.rect(0, 0, page_w, page_h, fill=1, stroke=0)
         can.setFillAlpha(1)
+        can.restoreState()
 
+    if is_thermo:
+        can.saveState()
         # Συμπαγής ροζ ταινία στην αριστερή ακμή, ορατή και σε στοιβαγμένα φύλλα
         can.setFillColorRGB(0.85, 0.24, 0.52)
         can.rect(0, 0, 12, page_h, fill=1, stroke=0)
 
         can.setFont("Helvetica-Bold", 10)
-        can.setFillColorRGB(0.85, 0.24, 0.52)
         can.saveState()
         # Κενή περιοχή στο μεσαίο-αριστερό τμήμα της σελίδας
         can.translate(24, page_h * 0.42)
@@ -907,7 +928,12 @@ else:
                     list_id = str(list_match.iloc[0].get(list_col_name, 'N/A')) if not list_match.empty else "N/A"
                     priority = 1 if list_id != "N/A" else 0
 
-                    order_pages.append({'idx': i, 'id': pdf_id, 'strict': strict_id, 'list_id': list_id, 'priority': priority})
+                    order_pages.append({'idx': i, 'id': pdf_id, 'strict': strict_id,
+                                        'list_id': list_id, 'priority': priority,
+                                        'needs_replenish': bool(
+                                            not list_match.empty
+                                            and (list_match['STATUS'] == "REPLENISH").any()
+                                        )})
 
                     if strict_id not in unique_orders_summary:
                         direct_subset = direct_final[direct_final['STRICT_ID'] == strict_id]
@@ -920,7 +946,9 @@ else:
                             'direct_distinct_count': direct_subset['ΠΡΟΙΟΝ'].nunique() if not direct_subset.empty else 0
                         }
                 else:
-                    order_pages.append({'idx': i, 'id': None, 'strict': None, 'list_id': "N/A", 'priority': -1})
+                    order_pages.append({'idx': i, 'id': None, 'strict': None,
+                                        'list_id': "N/A", 'priority': -1,
+                                        'needs_replenish': False})
 
                 progress.progress(0.45 * (i + 1) / total_pages, text=f"Σάρωση σελίδων… {i + 1}/{total_pages}")
 
@@ -937,7 +965,8 @@ else:
                 idx = page_info['idx']
                 orig_page = reader.pages[idx]
                 if page_info['id']:
-                    overlay = create_annotated_overlay(doc[idx], page_info['list_id'])
+                    overlay = create_annotated_overlay(doc[idx], page_info['list_id'],
+                                                       page_info.get('needs_replenish', False))
                     orig_page.merge_page(PdfReader(overlay).pages[0])
                     writer.add_page(orig_page)
 
