@@ -349,6 +349,54 @@ def load_apf_export(file):
     return dichromia, aa_map
 
 
+PRE_ANODIZED_COLOUR = "X-PRE-ANODIZED"
+
+
+def _page_colour(text):
+    """
+    Ο κωδικός χρώματος της σελίδας. Διαβάζουμε τη γραμμή X-... που ακολουθεί τη
+    γραμμή ροής εργασιών — όχι τον μεγάλο τίτλο, που συχνά κόβεται σε δύο
+    γραμμές και θα έδινε ψευδή διχρωμία.
+    """
+    lines = [l.strip() for l in text.split('\n') if l.strip()]
+    for i, l in enumerate(lines):
+        if 'WRAPPING' in l or 'FINISHED_GOODS' in l:
+            for nxt in lines[i + 1:i + 3]:
+                if nxt.startswith('X-'):
+                    return nxt
+    return None
+
+
+def parse_dichromia_from_pdf(pdf_bytes):
+    """
+    Εντοπίζει διχρωμίες απευθείας από την ομαδική εντολή, με δύο τρόπους:
+
+    1. ΠΡΟΑΝΟΔΙΩΣΗ — ανοδίωση με χρώμα μαζί.
+    2. Δύο διαφορετικοί κωδικοί χρώματος για την ίδια παραγγελία (πούδρα).
+
+    Στο PDF ο κωδικός δεν φέρει επίθεμα Α/Β, οπότε επιστρέφουμε τη βάση.
+    """
+    ids, colours = set(), {}
+    try:
+        doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    except Exception:
+        return ids
+    for page in doc:
+        text = page.get_text()
+        m = re.search(r"(\d{10}R\d{1,2})", text)
+        if not m:
+            continue
+        oid = m.group(1)
+        if "ΠΡΟΑΝΟΔΙΩΣΗ" in text.upper():
+            ids.add(oid)
+        colour = _page_colour(text)
+        if colour and colour != PRE_ANODIZED_COLOUR:
+            colours.setdefault(oid, set()).add(colour)
+    doc.close()
+    ids |= {oid for oid, cs in colours.items() if len(cs) > 1}
+    return ids
+
+
 def build_dashboard(stock, lines, direct_final, list_col_name,
                     dichromia_ids=None, aa_map=None):
     """Μία γραμμή ανά παραγγελία, με τους μετρητές και τις ενδείξεις χρώματος."""
@@ -390,9 +438,11 @@ def build_dashboard(stock, lines, direct_final, list_col_name,
         type_code = str(grp.iloc[0].get(type_col, '')).strip() if type_col else ""
         wms_date = str(grp.iloc[0].get(date_col, '')).split(' ')[0] if date_col else ""
 
-        # Συνοδευτικό: λευκό Α / πράσινο Β· με Διχρωμία γίνονται ροζ και μπλε
+        # Συνοδευτικό: λευκό Α / πράσινο Β· με Διχρωμία γίνονται ροζ και μπλε.
+        # Ο κωδικός ελέγχεται και χωρίς επίθεμα, γιατί στο PDF δεν φέρει Α/Β.
         suffix = full_id[-1] if full_id[-1] in ('A', 'B') else ""
-        has_dixr = full_id in dichromia_ids
+        base_id = full_id[:-1] if suffix else full_id
+        has_dixr = (full_id in dichromia_ids) or (base_id in dichromia_ids)
         if suffix == 'A':
             doc_flag = DOC_PINK if has_dixr else DOC_WHITE
         elif suffix == 'B':
@@ -649,6 +699,12 @@ else:
         except Exception as e:
             st.warning(f"Δεν διαβάστηκε η εκτύπωση ομαδικών: {e}")
 
+    # Διχρωμίες που ανιχνεύονται απευθείας από την ομαδική εντολή:
+    # προανοδίωση, ή δύο διαφορετικά χρώματα στην ίδια παραγγελία (πούδρα)
+    pdf_dixr_ids = parse_dichromia_from_pdf(f_pdf.getvalue())
+    f_pdf.seek(0)
+    dichromia_ids = set(dichromia_ids) | pdf_dixr_ids
+
     dashboard = build_dashboard(stock, active_picks, direct_final, list_col_name,
                                 dichromia_ids, aa_map)
 
@@ -711,16 +767,19 @@ else:
             legend = (
                 f"{len(view_df)} από {len(dashboard)} παραγγελίες  ·  "
                 "Ανατροφοδοσία: πράσινο καμία, κίτρινο εκκρεμεί  ·  "
-                "Συνοδευτικό: λευκό Α, πράσινο Β"
+                "Συνοδευτικό: λευκό Α, πράσινο Β, ροζ Α με διχρωμία, μπλε Β με διχρωμία"
             )
-            if dichromia_ids:
-                legend += ", ροζ Α με διχρωμία, μπλε Β με διχρωμία"
             st.caption(legend)
 
-            if not dichromia_ids:
+            if pdf_dixr_ids:
                 st.caption(
-                    "Οι ενδείξεις ροζ και μπλε ενεργοποιούνται μόλις ανεβάσετε την "
-                    "εκτύπωση ομαδικών του APF (αρχείο 4), που περιέχει τη στήλη Διχρωμία."
+                    f"Εντοπίστηκαν {len(pdf_dixr_ids)} διχρωμίες απευθείας από την "
+                    "ομαδική εντολή (προανοδίωση ή δύο χρώματα στην ίδια παραγγελία)."
+                )
+            if f_apf is None:
+                st.caption(
+                    "Για διχρωμίες που δεν αφήνουν ίχνος στην ομαδική εντολή, "
+                    "ανεβάστε την εκτύπωση ομαδικών του APF (αρχείο 4)."
                 )
             st.caption(
                 "Ο χρήστης είναι αυτός που δημιούργησε τη λίστα, όχι ο τελευταίος που συνέλεξε."
