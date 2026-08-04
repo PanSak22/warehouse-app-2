@@ -4,3 +4,4 @@ PyMuPDF
 pypdf
 reportlab
 openpyxl
+python-calamine
