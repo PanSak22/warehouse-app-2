@@ -271,7 +271,22 @@ ORDER_TYPE_LABELS = {'31': 'P1', '32': 'P2'}
 # όταν επιβεβαιωθούν οι υπόλοιποι.
 ACTIVE_STATUS_CODES = {'1'}
 
+# Τιμές που θεωρούνται καταφατικές στη στήλη Διχρωμία της Εκτύπωσης Ομαδικών.
+TRUTHY = {'YES', 'Y', 'TRUE', 'ΝΑΙ', 'NAI', '1', 'X', 'ΝΑΙ.'}
+
 FULL_ID_RE = re.compile(r"(\d{10}R\d{1,2})([AB])?")
+
+# Ετικέτες και χρώματα της στήλης "Συνοδευτικό"
+DOC_WHITE = "Α"
+DOC_GREEN = "Β"
+DOC_PINK = "Α · διχρωμία"
+DOC_BLUE = "Β · διχρωμία"
+DOC_COLORS = {
+    DOC_WHITE: "#FFFFFF",
+    DOC_GREEN: "#86D8A5",
+    DOC_PINK: "#F9A8C6",
+    DOC_BLUE: "#7FB3E8",
+}
 
 
 def extract_full_id(raw_text):
@@ -283,8 +298,62 @@ def extract_full_id(raw_text):
     return (m.group(1) + (m.group(2) or "")) if m else text
 
 
-def build_dashboard(stock, lines, direct_final, list_col_name):
+def load_apf_export(file):
+    """
+    Διαβάζει την εξαγωγή της φόρμας "Εκτύπωση Ομαδικών" του APF.
+    Επιστρέφει (dichromia_ids, aa_map) — σύνολο παραγγελιών με Διχρωμία=Yes
+    και αντιστοίχιση παραγγελίας -> Α/Α. Δέχεται xlsx, csv ή txt.
+    """
+    name = (getattr(file, "name", "") or "").lower()
+    if name.endswith((".xlsx", ".xls")):
+        df = pd.read_excel(file, dtype=str)
+    else:
+        raw = file.read()
+        file.seek(0)
+        for enc in ("utf-8-sig", "cp1253"):
+            for sep in (";", "\t", ","):
+                try:
+                    cand = pd.read_csv(io.BytesIO(raw), sep=sep, encoding=enc,
+                                       engine="python", dtype=str)
+                    if cand.shape[1] > 1:
+                        df = cand
+                        raise StopIteration
+                except StopIteration:
+                    break
+                except Exception:
+                    continue
+            else:
+                continue
+            break
+        else:
+            return set(), {}
+
+    df.columns = [str(c).strip() for c in df.columns]
+    order_col = find_column(df, ['ΠΑΡΑΓΓΕΛΙΑ', 'ORDER'])
+    dixr_col = find_column(df, ['ΔΙΧΡΩΜ', 'DICHROM', 'DUAL'])
+    aa_col = find_column(df, ['Α/Α', 'A/A', 'ΑΑ'])
+    if not order_col:
+        return set(), {}
+
+    ids = df[order_col].apply(extract_full_id)
+    dichromia = set()
+    if dixr_col:
+        flag = df[dixr_col].astype(str).str.strip().str.upper().isin(TRUTHY)
+        dichromia = set(ids[flag]) - {""}
+
+    aa_map = {}
+    if aa_col:
+        for oid, aa in zip(ids, df[aa_col]):
+            if oid and pd.notna(aa) and str(aa).strip():
+                aa_map.setdefault(oid, str(aa).strip())
+    return dichromia, aa_map
+
+
+def build_dashboard(stock, lines, direct_final, list_col_name,
+                    dichromia_ids=None, aa_map=None):
     """Μία γραμμή ανά παραγγελία, με τους μετρητές και τις ενδείξεις χρώματος."""
+    dichromia_ids = dichromia_ids or set()
+    aa_map = aa_map or {}
     stock = stock.copy()
     lines = lines.copy()
     stock['FULL_ID'] = stock['ΠΑΡΑΓΓΕΛΙΑ'].apply(extract_full_id)
@@ -321,13 +390,18 @@ def build_dashboard(stock, lines, direct_final, list_col_name):
         type_code = str(grp.iloc[0].get(type_col, '')).strip() if type_col else ""
         wms_date = str(grp.iloc[0].get(date_col, '')).split(' ')[0] if date_col else ""
 
+        # Συνοδευτικό: λευκό Α / πράσινο Β· με Διχρωμία γίνονται ροζ και μπλε
         suffix = full_id[-1] if full_id[-1] in ('A', 'B') else ""
-        # Λευκό για Α (βαφείο), πράσινο για Β (ανοδίωση).
-        # Ροζ/μπλε για Διχρωμία: απαιτεί τη στήλη από την εκτύπωση ομαδικών APF.
-        doc_flag = {'A': "⚪ A", 'B': "🟢 B"}.get(suffix, "—")
+        has_dixr = full_id in dichromia_ids
+        if suffix == 'A':
+            doc_flag = DOC_PINK if has_dixr else DOC_WHITE
+        elif suffix == 'B':
+            doc_flag = DOC_BLUE if has_dixr else DOC_GREEN
+        else:
+            doc_flag = "—"
 
         rows.append({
-            'Α/Α': 0,
+            'Α/Α': aa_map.get(full_id, ""),
             'Παραγγελία': full_id,
             'Τύπος': ORDER_TYPE_LABELS.get(type_code, type_code),
             'WMS Date': wms_date,
@@ -336,7 +410,7 @@ def build_dashboard(stock, lines, direct_final, list_col_name):
             'Αναπληρώσεις': replenish,
             'Άμεση συλλογή': direct_items,
             'Χρήστης λίστας': picker or "—",
-            'Ανατροφοδοσία': "🟡" if replenish else "🟢",
+            'Ανατροφοδοσία': "Εκκρεμεί" if replenish else "Καμία",
             'Συνοδευτικό': doc_flag,
             '_type_code': type_code,
         })
@@ -351,8 +425,35 @@ def build_dashboard(stock, lines, direct_final, list_col_name):
         ascending=[True, False],
         kind='stable',
     ).reset_index(drop=True)
-    df['Α/Α'] = range(1, len(df) + 1)
+
+    # Αν δεν ήρθε Α/Α από το APF, αριθμούμε σειριακά
+    if not aa_map:
+        df['Α/Α'] = range(1, len(df) + 1)
     return df
+
+
+def style_dashboard(df):
+    """Χρωματίζει τα κελιά ανατροφοδοσίας και συνοδευτικού."""
+    def color_doc(v):
+        bg = DOC_COLORS.get(v)
+        if not bg:
+            return ""
+        border = "border:1px solid #C8CDD3;" if bg == "#FFFFFF" else ""
+        return f"background-color:{bg};color:#14181D;{border}"
+
+    def color_repl(v):
+        if v == "Εκκρεμεί":
+            return "background-color:#FFD966;color:#14181D;"
+        if v == "Καμία":
+            return "background-color:#86D8A5;color:#14181D;"
+        return ""
+
+    styler = df.style
+    if 'Συνοδευτικό' in df.columns:
+        styler = styler.map(color_doc, subset=['Συνοδευτικό'])
+    if 'Ανατροφοδοσία' in df.columns:
+        styler = styler.map(color_repl, subset=['Ανατροφοδοσία'])
+    return styler
 
 # --- Summary Dashboard ---
 def create_summary_page(summary_data):
@@ -504,6 +605,11 @@ with st.sidebar:
         type="pdf",
         help="Το PDF picking list. Κάθε σελίδα φέρει κωδικό μορφής 0000000000R0.",
     )
+    f_apf = st.file_uploader(
+        "4 · Εκτύπωση ομαδικών APF (προαιρετικό)",
+        type=['xlsx', 'xls', 'csv', 'txt'],
+        help="Δίνει τη στήλη Διχρωμία (ροζ/μπλε στο συνοδευτικό) και τα Α/Α.",
+    )
 
     steps = [
         ("Απόθεμα παραγγελιών", f_stock is not None),
@@ -535,7 +641,16 @@ if not ready:
 else:
     stock, lines = load_data(f_stock), load_data(f_lines)
     active_picks, direct_final, meta_map, list_col_name = process_warehouse_data(stock, lines)
-    dashboard = build_dashboard(stock, active_picks, direct_final, list_col_name)
+
+    dichromia_ids, aa_map = (set(), {})
+    if f_apf is not None:
+        try:
+            dichromia_ids, aa_map = load_apf_export(f_apf)
+        except Exception as e:
+            st.warning(f"Δεν διαβάστηκε η εκτύπωση ομαδικών: {e}")
+
+    dashboard = build_dashboard(stock, active_picks, direct_final, list_col_name,
+                                dichromia_ids, aa_map)
 
     active_picks['FULL_ID'] = active_picks['Order'].apply(extract_full_id)
     if not direct_final.empty and 'ΠΑΡΑΓΓΕΛΙΑ' in direct_final.columns:
@@ -588,20 +703,27 @@ else:
                 ]
 
             st.dataframe(
-                view_df.drop(columns=['_type_code']),
+                style_dashboard(view_df.drop(columns=['_type_code'])),
                 use_container_width=True,
                 hide_index=True,
                 height=460,
             )
-            st.caption(
+            legend = (
                 f"{len(view_df)} από {len(dashboard)} παραγγελίες  ·  "
-                "Ανατροφοδοσία: 🟢 καμία, 🟡 εκκρεμεί  ·  "
-                "Συνοδευτικό: ⚪ Α βαφείο, 🟢 Β ανοδίωση"
+                "Ανατροφοδοσία: πράσινο καμία, κίτρινο εκκρεμεί  ·  "
+                "Συνοδευτικό: λευκό Α, πράσινο Β"
             )
+            if dichromia_ids:
+                legend += ", ροζ Α με διχρωμία, μπλε Β με διχρωμία"
+            st.caption(legend)
+
+            if not dichromia_ids:
+                st.caption(
+                    "Οι ενδείξεις ροζ και μπλε ενεργοποιούνται μόλις ανεβάσετε την "
+                    "εκτύπωση ομαδικών του APF (αρχείο 4), που περιέχει τη στήλη Διχρωμία."
+                )
             st.caption(
-                "Εκκρεμούν από την εκτύπωση ομαδικών APF: η στήλη Α/Α (εδώ αριθμείται σειριακά) "
-                "και η Διχρωμία για τις ενδείξεις ροζ/μπλε. Ο χρήστης είναι αυτός που "
-                "δημιούργησε τη λίστα, όχι ο τελευταίος που συνέλεξε."
+                "Ο χρήστης είναι αυτός που δημιούργησε τη λίστα, όχι ο τελευταίος που συνέλεξε."
             )
 
     # --- 2. Ανάλυση μεμονωμένης παραγγελίας ---
